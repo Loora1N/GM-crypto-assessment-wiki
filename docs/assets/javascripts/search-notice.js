@@ -36,6 +36,12 @@
           return item.score > 0 && url.pathname.endsWith(relative.pathname) && url.hash === relative.hash;
         });
         if (!item || link.querySelector(".search-match-badge")) return;
+        // Carry literal matches separately so spaces, punctuation and hex
+        // prefixes survive the trip from the result preview to the article.
+        for (const [term, matched] of Object.entries(item.terms)) {
+          if (matched && term.trim()) url.searchParams.append("hit", term);
+        }
+        link.href = url.href;
         const badge = document.createElement("span");
         badge.className = "search-match-badge";
         badge.dataset.matchKind = item.matchKind;
