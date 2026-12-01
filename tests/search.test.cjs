@@ -651,6 +651,7 @@ test(`built search: ${path.basename(site)}`, async (t) => {
       assert.deepEqual(Array.from(hits, item => item.location).sort(), ['hex.html', 'inline.html', 'zero.html']);
       assert.ok(hits.every(item => item.matchKind === 'fuzzy'));
       assert.ok(hits.every(item => marked(item.text).join('').toLowerCase().includes('0x000')), 'Highlight actual hexadecimal text, never a lone zero');
+      assert.deepEqual(Object.keys(hits.find(item => item.location === 'inline.html').terms), ['0x00000402']);
     }
     for (const term of ['0x401', '0X00000401']) {
       const response = await hexQuery.response(term);

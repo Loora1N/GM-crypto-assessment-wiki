@@ -47,8 +47,28 @@
     return matches;
   }
 
+  // Result links carry the actual source spellings. Build alternatives from
+  // nonempty literals only; index separators such as 0x are not display rules.
+  function destinationMatches(blocks, params) {
+    const terms = params.has("hit") ? params.getAll("hit") : (params.get("h") || "").split(/\s+/);
+    const literals = [...new Set(terms.map(term => term.replace(/[\u200b\ufeff]/g, "").trim()).filter(Boolean))];
+    if (!literals.length) return [];
+    const alternatives = literals.sort((a, b) => b.length - a.length).map(term => {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+      return /^0x[0-9a-f]+$/i.test(term) ? `(?<![a-z0-9])${escaped}(?![a-z0-9])` : escaped;
+    });
+    const pattern = new RegExp(alternatives.join("|"), "giu");
+    const matches = [];
+    blocks.forEach(({ text }, blockIndex) => {
+      for (const match of text.matchAll(pattern)) {
+        matches.push({ blockIndex, start: match.index, end: match.index + match[0].length });
+      }
+    });
+    return matches;
+  }
+
   if (typeof module === "object" && module.exports) {
-    module.exports = { normalize, findMatches };
+    module.exports = { normalize, findMatches, destinationMatches };
     return;
   }
 
@@ -92,12 +112,73 @@
     return blocks;
   }
 
+  function wrapMatches(blocks, matches, attribute) {
+    const groups = matches.map(() => []);
+    const fragments = new Map();
+    // Each text node is wrapped separately; links, code spans and table cells
+    // keep their original elements and event handlers, including site highlights.
+    let spanIndex = 0;
+    let lastBlock = -1;
+    matches.forEach((match, index) => {
+      const spans = blocks[match.blockIndex].spans;
+      if (match.blockIndex !== lastBlock) spanIndex = 0;
+      lastBlock = match.blockIndex;
+      while (spanIndex < spans.length && spans[spanIndex].end <= match.start) spanIndex++;
+      for (let i = spanIndex; i < spans.length && spans[i].start < match.end; i++) {
+        const span = spans[i];
+        const start = Math.max(match.start, span.start) - span.start;
+        const end = Math.min(match.end, span.end) - span.start;
+        if (start >= end) continue;
+        if (!fragments.has(span.node)) fragments.set(span.node, []);
+        fragments.get(span.node).push({ start, end, index });
+      }
+    });
+    fragments.forEach((parts, node) => {
+      parts.reverse().forEach(part => {
+        const text = node.splitText(part.start);
+        text.splitText(part.end - part.start);
+        const mark = document.createElement("mark");
+        mark.setAttribute(attribute, "");
+        text.replaceWith(mark);
+        mark.append(text);
+        groups[part.index].push(mark);
+      });
+    });
+    return groups;
+  }
+
+  function highlightDestination(article) {
+    const params = new URLSearchParams(location.search);
+    if (!params.has("hit") && !params.has("h")) return;
+    const blocks = collectBlocks(article);
+    wrapMatches(blocks, destinationMatches(blocks, params), "data-md-highlight");
+
+    // A section anchor lands above a potentially long table. Reveal its
+    // matching row after the browser has finished positioning the anchor.
+    function revealRow() {
+      const heading = article.querySelector(":target");
+      for (let el = heading?.nextElementSibling; el && !/^H[1-6]$/.test(el.tagName); el = el.nextElementSibling) {
+        const mark = el.querySelector("mark[data-md-highlight]");
+        if (!mark) continue;
+        if (mark.closest("table")) {
+          mark.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        }
+        break;
+      }
+    }
+    const afterLayout = () => document.fonts.ready.then(() => requestAnimationFrame(revealRow));
+    if (document.readyState === "complete") afterLayout();
+    else window.addEventListener("load", afterLayout, { once: true });
+  }
+
   function mount() {
     const article = document.querySelector("article.md-content__inner");
     if (article === mountedArticle) return;
     dispose?.();
     mountedArticle = article;
     if (!article) return;
+
+    highlightDestination(article);
 
     const bar = document.createElement("section");
     bar.className = "topaz-page-search";
@@ -140,40 +221,6 @@
       current = -1;
     }
 
-    function highlight(blocks, matches) {
-      groups = matches.map(() => []);
-      const fragments = new Map();
-      // Each text node is wrapped separately; links, code spans and table cells
-      // keep their original elements and event handlers, including site highlights.
-      let spanIndex = 0;
-      let lastBlock = -1;
-      matches.forEach((match, index) => {
-        const spans = blocks[match.blockIndex].spans;
-        if (match.blockIndex !== lastBlock) spanIndex = 0;
-        lastBlock = match.blockIndex;
-        while (spanIndex < spans.length && spans[spanIndex].end <= match.start) spanIndex++;
-        for (let i = spanIndex; i < spans.length && spans[i].start < match.end; i++) {
-          const span = spans[i];
-          const start = Math.max(match.start, span.start) - span.start;
-          const end = Math.min(match.end, span.end) - span.start;
-          if (start >= end) continue;
-          if (!fragments.has(span.node)) fragments.set(span.node, []);
-          fragments.get(span.node).push({ start, end, index });
-        }
-      });
-      fragments.forEach((parts, node) => {
-        parts.reverse().forEach(part => {
-          const text = node.splitText(part.start);
-          text.splitText(part.end - part.start);
-          const mark = document.createElement("mark");
-          mark.dataset.pageSearch = "";
-          text.replaceWith(mark);
-          mark.append(text);
-          groups[part.index].push(mark);
-        });
-      });
-    }
-
     function updateSize() {
       const top = Math.max(0, document.querySelector(".md-header")?.getBoundingClientRect().bottom || 0);
       bar.style.top = `${top}px`;
@@ -207,7 +254,7 @@
       clear.disabled = !input.value;
       const blocks = collectBlocks(article);
       const matches = findMatches(blocks, input.value);
-      highlight(blocks, matches);
+      groups = wrapMatches(blocks, matches, "data-page-search");
       previous.disabled = next.disabled = !groups.length;
       status.textContent = normalize(input.value).value.trim() ? "未找到匹配" : "输入关键词";
       if (groups.length) activate(0);

@@ -66,7 +66,9 @@
     }
     const ranges = findRanges(text.toLowerCase(), phrase).map(([start, end]) =>
       [offsets[start][0], offsets[end - 1][1]]);
-    const terms = new Set();
+    // A hit can span inline markup. The destination needs the complete
+    // spelling, even when the preview wraps each text node separately.
+    const terms = new Set(ranges.map(([start, end]) => sourceText(html.slice(start, end))));
     let output = "";
     // Mark text nodes separately to preserve inline markup and table ancestry.
     for (const token of html.matchAll(/<[^>]*>|[^<]+/g)) {
@@ -78,7 +80,6 @@
         const stop = Math.min(right, end);
         if (start >= stop) continue;
         output += html.slice(previous, start) + "<mark>" + html.slice(start, stop) + "</mark>";
-        terms.add(sourceText(html.slice(start, stop)));
         previous = stop;
       }
       output += html.slice(previous, end);
@@ -122,7 +123,8 @@
         title: marked[0].html,
         text: matching[1] ? literalExcerpt(marked[1].html) : "",
         ...(document.tags ? { tags: marked.slice(2).map(field => field.html) } : {}),
-        terms: Object.fromEntries([[query.trim(), true], ...terms.map(term => [term, true])])
+        terms: Object.fromEntries((findRanges === literalRanges ? [query.trim(), ...terms] : terms)
+          .map(term => [term, true]))
       });
     }
     return hits;

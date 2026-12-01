@@ -1,7 +1,23 @@
 // Literal matching and source offsets used to highlight actual article text.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { normalize, findMatches } = require('../docs/assets/javascripts/page-search.js');
+const { normalize, findMatches, destinationMatches } = require('../docs/assets/javascripts/page-search.js');
+
+test('ECB result links highlight the complete stored hex value without empty or partial matches', () => {
+  const text = '本文搜索 SGD_SM4_ECB 0x00000401 / 0x000004010 / abc0x00000401';
+  for (const params of ['hit=0x00000401', 'h=0x401+0x00000401']) {
+    const matches = destinationMatches([{ text }], new URLSearchParams(params));
+    assert.deepEqual(matches.map(({ start, end }) => text.slice(start, end)), ['0x00000401']);
+  }
+  assert.deepEqual(destinationMatches([{ text }], new URLSearchParams('hit=&hit=+&hit=%E2%80%8B')), []);
+});
+
+test('result links preserve punctuation and spaces within each highlighted phrase', () => {
+  const text = '对c+s随机数 a.b cipher  mode cipher suite';
+  const params = new URLSearchParams([['hit', '对c+s随机数'], ['hit', 'a.b'], ['hit', 'cipher mode']]);
+  const matches = destinationMatches([{ text }], params);
+  assert.deepEqual(matches.map(({ start, end }) => text.slice(start, end)), ['对c+s随机数', 'a.b', 'cipher  mode']);
+});
 
 function found(text, query) {
   return findMatches([{ text }], query).map(match => text.slice(match.start, match.end));
